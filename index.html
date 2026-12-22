@@ -1182,12 +1182,16 @@
           <div style="display:flex; flex-direction:column; gap:8px;">
             <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="set-chime-enabled" checked style="accent-color:var(--accent);" />
-              結束時播放溫柔風鈴提示
+              播放溫柔風鈴提示音（前景或通知授權失敗時自動使用）
             </label>
             <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="set-autosave-enabled" checked style="accent-color:var(--success);" />
               💾 自動儲存專注紀錄（中斷、重整或提前重置滿 10 秒自動入帳）
             </label>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:2px;">
+              <span style="font-size:0.78rem; color:var(--text-muted);" id="notif-status-text">🔔 系統通知：尚未請求授權</span>
+              <button type="button" class="btn btn-xs" id="btn-request-notif" style="display:none;">請求授權</button>
+            </div>
           </div>
 
           <div style="display:flex; justify-content:flex-end;">
@@ -1435,7 +1439,8 @@
       todos: [],
       activeTodoId: null,
       parkedThoughts: [],
-      pendingSession: null, // 用於自動儲存斷點
+      pendingSession: null,
+      notificationAsked: false,
       currentBgId: 'rain',
       customBgs: [],
       customQuotes: [],
@@ -1483,7 +1488,7 @@
       el.textContent = msg;
       el.classList.add('show');
       clearTimeout(showToast._t);
-      showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+      showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
     }
 
     function todayDateStr(offsetDays = 0) {
@@ -2210,7 +2215,6 @@
               this.currentIndex--;
             }
 
-            // 立即更新清單畫面並給予反饋
             this.renderPlaylist();
             showToast(`已從清單移除「${removed.name}」`);
             await IDB.delete('audioTracks', removed.id);
@@ -2250,7 +2254,6 @@
           }
         });
 
-        // 全域快速鍵 P（計時中按 P 立即開啟小輸入框，計時不暫停）
         window.addEventListener('keydown', (e) => {
           if (e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key !== 'p' && e.key !== 'P') return;
@@ -2348,7 +2351,6 @@
         const count = appState.parkedThoughts.length;
         document.getElementById('parking-count-badge').textContent = count;
 
-        // 休息時在計時器卡片內顯示待整理清單
         const breakBox = document.getElementById('break-parking-box');
         const isBreakPhase = TimerEngine.mode === 'pomodoro' && TimerEngine.pomoPhase !== 'focus';
         if (isBreakPhase && count > 0) {
@@ -2359,7 +2361,6 @@
           breakBox.classList.remove('show');
         }
 
-        // 若結束小結彈窗開著，也同步更新
         if (document.getElementById('summary-modal').classList.contains('open')) {
           document.getElementById('summary-parking-count').textContent = `${count} 筆待整理`;
           this.renderThoughtList(document.getElementById('summary-parking-list'));
@@ -2389,7 +2390,7 @@
     };
 
     /* ============================================================
-       4. 三合一計時器 (番茄鐘 / 倒數 / 碼錶) + 自動儲存斷點 + 鈴聲
+       4. 三合一計時器 (番茄鐘 / 倒數 / 碼錶) + 系統通知 + 背景計時心跳
     ============================================================ */
     const TimerEngine = {
       mode: 'pomodoro',
@@ -2401,14 +2402,15 @@
       lastTickTime: 0,
       lastCheckpointTime: 0,
       rafId: null,
+      bgIntervalId: null,
       ringCircumference: 2 * Math.PI * 98,
 
       init() {
         this.loadSettingsToInputs();
         this.setupMode('pomodoro');
         this.bindEvents();
+        this.updateNotificationStatusUI();
 
-        // 關閉/重整分頁前自動儲存累積的專注時間
         const handleUnload = () => this.autoCommitIfNeeded(true);
         window.addEventListener('beforeunload', handleUnload);
         window.addEventListener('pagehide', handleUnload);
@@ -2432,9 +2434,106 @@
         badge.style.display = appState.timerSettings.autoSaveEnabled ? 'inline' : 'none';
       },
 
+      updateNotificationStatusUI() {
+        const textEl = document.getElementById('notif-status-text');
+        const reqBtn = document.getElementById('btn-request-notif');
+        if (!('Notification' in window)) {
+          textEl.textContent = '🔕 系統通知：此瀏覽器不支援（將使用風鈴提示音）';
+          reqBtn.style.display = 'none';
+          return;
+        }
+        const perm = Notification.permission;
+        if (perm === 'granted') {
+          textEl.textContent = '🔔 系統通知：已授權（背景計時結束時發送通知）';
+          textEl.style.color = '#a7f3d0';
+          reqBtn.style.display = 'none';
+        } else if (perm === 'denied') {
+          textEl.textContent = '🔕 系統通知：未授權／已封鎖（將改用風鈴提示音）';
+          textEl.style.color = '#fecdd3';
+          reqBtn.style.display = 'none';
+        } else {
+          textEl.textContent = '🔔 系統通知：尚未授權（第一次按下開始時請求）';
+          textEl.style.color = 'var(--text-muted)';
+          reqBtn.style.display = appState.notificationAsked ? 'inline-flex' : 'none';
+        }
+      },
+
+      // 第一次按開始時請求通知授權
+      requestNotificationPermission(forceManual = false) {
+        if (!('Notification' in window)) return;
+        if (!forceManual && appState.notificationAsked) return;
+
+        appState.notificationAsked = true;
+        saveState();
+
+        if (Notification.permission === 'default') {
+          try {
+            const res = Notification.requestPermission((perm) => {
+              // 兼容舊版回呼寫法
+              this.onPermissionResult(perm);
+            });
+            if (res && typeof res.then === 'function') {
+              res.then((perm) => this.onPermissionResult(perm)).catch(() => this.updateNotificationStatusUI());
+            }
+          } catch {
+            this.updateNotificationStatusUI();
+          }
+        } else {
+          this.updateNotificationStatusUI();
+        }
+      },
+
+      onPermissionResult(perm) {
+        if (this._lastPermResult === perm) return;
+        this._lastPermResult = perm;
+        this.updateNotificationStatusUI();
+        if (perm === 'granted') {
+          showToast('🔔 已授權系統通知，切換至背景時將為您發送提醒');
+        } else {
+          showToast('🔕 系統通知未授權，時間到將改以風鈴提示音提醒');
+        }
+      },
+
+      sendSystemNotification(title, body) {
+        if (!('Notification' in window) || Notification.permission !== 'granted') {
+          return false;
+        }
+        try {
+          const activeTodo = appState.todos.find(t => t.id === appState.activeTodoId);
+          const fullBody = activeTodo ? `${body}\n任務：${activeTodo.text}` : body;
+          const notif = new Notification(title, {
+            body: fullBody,
+            tag: 'focus-sanctuary-timer',
+            renotify: true
+          });
+          notif.onclick = () => {
+            window.focus();
+            notif.close();
+          };
+          return true;
+        } catch {
+          return false;
+        }
+      },
+
+      notifyCompletion(title, body) {
+        const isBackground = document.hidden || !document.hasFocus();
+        if (isBackground) {
+          const sent = this.sendSystemNotification(title, body);
+          // 若在背景發送系統通知授權失敗，改用原本的風鈴提示音
+          if (!sent && appState.timerSettings.chimeEnabled) {
+            this.playChime();
+          }
+        } else {
+          if (appState.timerSettings.chimeEnabled) {
+            this.playChime();
+          }
+        }
+      },
+
       isFocusTrackingActive() {
         if (this.mode === 'pomodoro') return this.pomoPhase === 'focus';
-        return true; // countdown & stopwatch 皆視為專注計時
+        return true;
       },
 
       getAccumulatedFocusSec() {
@@ -2534,7 +2633,12 @@
         };
 
         document.getElementById('btn-timer-settings').onclick = () => {
+          this.updateNotificationStatusUI();
           document.getElementById('timer-settings-panel').classList.toggle('open');
+        };
+
+        document.getElementById('btn-request-notif').onclick = () => {
+          this.requestNotificationPermission(true);
         };
 
         document.getElementById('btn-apply-timer-settings').onclick = () => {
@@ -2557,7 +2661,7 @@
 
       setupMode(mode) {
         this.mode = mode;
-        this.running = false;
+        this.stopLoops();
         this.clearPendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 開始';
 
@@ -2615,65 +2719,92 @@
         if (typeof ParkingLot !== 'undefined') ParkingLot.renderAll();
       },
 
+      stopLoops() {
+        this.running = false;
+        if (this.rafId) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+        if (this.bgIntervalId) {
+          clearInterval(this.bgIntervalId);
+          this.bgIntervalId = null;
+        }
+      },
+
+      tick() {
+        if (!this.running) return;
+        const now = Date.now();
+        const dt = (now - this.lastTickTime) / 1000;
+        if (dt <= 0) return;
+        this.lastTickTime = now;
+
+        if (this.mode === 'stopwatch') {
+          this.elapsedSec += dt;
+        } else {
+          this.remainSec -= dt;
+          if (this.remainSec <= 0) {
+            this.remainSec = 0;
+            this.renderDisplay();
+            this.onComplete();
+            return;
+          }
+        }
+
+        if (now - this.lastCheckpointTime >= 10000) {
+          this.lastCheckpointTime = now;
+          this.updatePendingSnapshot();
+        }
+
+        this.renderDisplay();
+      },
+
       start() {
         if (this.running) return;
+        // 第一次按開始時請求系統通知授權
+        this.requestNotificationPermission(false);
+
         this.running = true;
-        this.lastTickTime = performance.now();
+        this.lastTickTime = Date.now();
         this.lastCheckpointTime = this.lastTickTime;
         document.getElementById('btn-timer-start').textContent = '⏸ 暫停';
 
-        const step = (now) => {
+        const rafLoop = () => {
           if (!this.running) return;
-          const dt = (now - this.lastTickTime) / 1000;
-          this.lastTickTime = now;
-
-          if (this.mode === 'stopwatch') {
-            this.elapsedSec += dt;
-          } else {
-            this.remainSec -= dt;
-            if (this.remainSec <= 0) {
-              this.remainSec = 0;
-              this.renderDisplay();
-              this.onComplete();
-              return;
-            }
+          this.tick();
+          if (this.running) {
+            this.rafId = requestAnimationFrame(rafLoop);
           }
-
-          // 每 10 秒寫入一次斷點快照（自動儲存保護）
-          if (now - this.lastCheckpointTime >= 10000) {
-            this.lastCheckpointTime = now;
-            this.updatePendingSnapshot();
-          }
-
-          this.renderDisplay();
-          this.rafId = requestAnimationFrame(step);
         };
-        this.rafId = requestAnimationFrame(step);
+        this.rafId = requestAnimationFrame(rafLoop);
+
+        // 背景分頁時 rAF 會被瀏覽器暫停，因此加上背景定時心跳確保準時觸發通知
+        this.bgIntervalId = setInterval(() => this.tick(), 500);
       },
 
       pause() {
-        this.running = false;
-        if (this.rafId) cancelAnimationFrame(this.rafId);
+        this.stopLoops();
         this.updatePendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 繼續';
         document.title = '靜心專注 · Focus Sanctuary';
       },
 
       onComplete() {
-        this.running = false;
+        this.stopLoops();
         this.clearPendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 開始';
         document.title = '靜心專注 · Focus Sanctuary';
-        if (appState.timerSettings.chimeEnabled) this.playChime();
 
         if (this.mode === 'pomodoro') {
           if (this.pomoPhase === 'focus') {
             const doneSec = this.totalSec;
+            const mins = Math.round(doneSec / 60);
             FocusTracker.addLog('番茄鐘', doneSec, false);
+            this.notifyCompletion('🍅 專注時刻完成！', `辛苦了！已完成 ${mins} 分鐘專注，該稍微休息一下囉。`);
             this.pomoPhase = 'shortBreak';
             this.setupMode('pomodoro');
             SummaryModal.open('番茄鐘', doneSec);
           } else {
+            this.notifyCompletion('☕ 休息時間結束', '休息結束，準備開始下一輪專注吧！');
             showToast('☕ 休息結束，準備開始下一輪專注吧！');
             this.pomoPhase = 'focus';
             this.setupMode('pomodoro');
@@ -2681,6 +2812,7 @@
         } else if (this.mode === 'countdown') {
           const doneSec = this.totalSec;
           FocusTracker.addLog('倒數計時', doneSec, false);
+          this.notifyCompletion('⏳ 倒數計時結束！', '設定的倒數時間已到，紀錄已自動儲存。');
           this.setupMode('countdown');
           SummaryModal.open('倒數計時', doneSec);
         }
@@ -2759,7 +2891,6 @@
     ============================================================ */
     const FocusTracker = {
       init() {
-        // 檢查是否有異常關閉留下的未儲存專注紀錄
         if (appState.pendingSession && appState.pendingSession.sec >= 10) {
           const p = appState.pendingSession;
           this.addLog(p.mode, p.sec, true, p.task);
