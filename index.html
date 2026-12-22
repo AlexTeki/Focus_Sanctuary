@@ -1,3 +1,21 @@
+已完成所有修正與新功能的整合，以下是更新後的完整單一 HTML 檔案（可直接覆蓋原本的 `focus.html` 使用）。
+
+### ✅ 本次更新重點
+1. **修正音樂清單與自訂背景刪除無法即時反饋的 Bug**
+   * 修復底層 `IndexedDB` 的 `delete` 與 `clear` 方法中誤寫未定義變數 `req.onerror` 導致非同步中斷的問題（改為正確監聽 `tx.onerror`）。
+   * 刪除播放清單音檔或自訂背景時，狀態與畫面會**立即更新**並跳出提示通知（若刪除正在播放的音樂或背景，也會平滑切換不卡頓）。
+2. **新增自動儲存專注紀錄**
+   * 專注計時期間（番茄鐘專注階段、倒數計時、碼錶），系統每 10 秒會在背景自動暫存進度。
+   * 若在專注滿 10 秒後**意外關閉分頁、重新整理、提前重置或切換模式**，都會自動把已專注的時間寫入「專注歷程記錄」並提示（亦可於計時設定面板開關此功能）。
+3. **新增「分心停車場」**
+   * **不中斷快速紀錄**：計時中按下快速鍵 **`P`** 或點擊計時器上的 **`🅿️ 分心停車場`** 小按鈕，會立刻跳出迷你輸入框；輸入腦中冒出的念頭後按 **`Enter`** 立即儲存並關閉回到專注畫面（`Esc` 可取消），**計時器全程不暫停**。
+   * **休息與結束小結整理**：進入番茄鐘「短暫休息 / 深度休息」時，或是完成專注進入「結束小結彈窗」時，會自動顯示這段期間累積的念頭清單，每筆皆可直接選擇：**「📋 轉成待辦」**、**「✓ 已處理」** 或 **「🗑️ 捨棄」**。
+
+---
+
+### 📄 更新後完整程式碼（請複製另存為 `focus.html`）
+
+```html
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -188,6 +206,16 @@
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
     }
 
+    .btn-parking {
+      background: rgba(251, 191, 36, 0.16);
+      border-color: rgba(251, 191, 36, 0.45);
+      color: #fef3c7;
+    }
+
+    .btn-parking:hover {
+      background: rgba(251, 191, 36, 0.28);
+    }
+
     .btn-icon {
       padding: 8px;
       width: 36px;
@@ -199,6 +227,12 @@
       padding: 5px 10px;
       font-size: 0.8rem;
       border-radius: 8px;
+    }
+
+    .btn-xs {
+      padding: 3px 8px;
+      font-size: 0.75rem;
+      border-radius: 7px;
     }
 
     .btn.active {
@@ -229,7 +263,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      gap: 18px;
+      gap: 16px;
       position: relative;
     }
 
@@ -287,8 +321,8 @@
     /* 圓形進度條 + 時鐘 */
     .timer-ring-wrap {
       position: relative;
-      width: 248px;
-      height: 248px;
+      width: 244px;
+      height: 244px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -352,7 +386,7 @@
     /* 線性動態進度條 */
     .linear-progress-wrap {
       width: 100%;
-      max-width: 420px;
+      max-width: 440px;
     }
 
     .linear-progress-header {
@@ -394,6 +428,48 @@
       gap: 10px;
       flex-wrap: wrap;
       justify-content: center;
+    }
+
+    /* 休息時分心停車場整理盒 */
+    .break-parking-box {
+      width: 100%;
+      max-width: 480px;
+      background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .break-parking-box.show {
+      display: flex;
+    }
+
+    .parking-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.86rem;
+      flex-wrap: wrap;
+    }
+
+    .parking-item-text {
+      flex: 1;
+      min-width: 140px;
+      word-break: break-word;
+    }
+
+    .parking-item-actions {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
     }
 
     /* 自訂計時器設定抽屜 */
@@ -598,6 +674,11 @@
       margin-right: 6px;
     }
 
+    .history-tag.autosave {
+      background: rgba(52, 211, 153, 0.18);
+      color: #a7f3d0;
+    }
+
     .history-meta {
       font-size: 0.74rem;
       color: var(--text-muted);
@@ -795,6 +876,40 @@
       gap: 16px;
     }
 
+    /* 分心停車場快速輸入小框 */
+    .parking-quick-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.35);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .parking-quick-backdrop.open {
+      display: flex;
+    }
+
+    .parking-quick-card {
+      width: 100%;
+      max-width: 440px;
+      padding: 18px 20px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      box-shadow: 0 16px 45px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: popIn 0.16s ease-out;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.95) translateY(6px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
     .bg-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(125px, 1fr));
@@ -832,17 +947,23 @@
       position: absolute;
       top: 5px;
       right: 5px;
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
-      border: none;
-      background: rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: rgba(15, 23, 42, 0.78);
       color: #fff;
-      font-size: 0.72rem;
+      font-size: 0.74rem;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
+      z-index: 3;
+    }
+
+    .bg-delete-btn:hover {
+      background: var(--danger);
+      border-color: var(--danger);
     }
 
     /* 播放清單浮窗 */
@@ -905,7 +1026,7 @@
       top: 20px;
       left: 50%;
       transform: translateX(-50%) translateY(-20px);
-      background: rgba(15, 23, 42, 0.9);
+      background: rgba(15, 23, 42, 0.92);
       border: 1px solid var(--accent);
       color: #fff;
       padding: 10px 20px;
@@ -1024,7 +1145,17 @@
           <button class="btn btn-primary" id="btn-timer-start">▶ 開始</button>
           <button class="btn" id="btn-timer-reset">↺ 重置</button>
           <button class="btn" id="btn-timer-save-stopwatch" style="display:none;">📝 結束並記錄</button>
-          <button class="btn" id="btn-timer-settings">⚙️ 自訂時間</button>
+          <button class="btn btn-parking" id="btn-open-parking" title="計時中按快捷鍵 P 快速記下分心念頭">🅿️ 分心停車場 (<span id="parking-count-badge">0</span>)</button>
+          <button class="btn" id="btn-timer-settings">⚙️ 設定</button>
+        </div>
+
+        <!-- 休息時顯示的「分心停車場」待整理清單 -->
+        <div class="break-parking-box" id="break-parking-box">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.88rem; color:#fde68a;">🅿️ 休息整理｜剛才停放的念頭</strong>
+            <span style="font-size:0.75rem; color:var(--text-muted);" id="break-parking-count"></span>
+          </div>
+          <div class="scroll-list" id="break-parking-list" style="max-height:145px;"></div>
         </div>
 
         <!-- 客製化計時器設定抽屜 -->
@@ -1065,11 +1196,18 @@
             </div>
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div style="display:flex; flex-direction:column; gap:8px;">
             <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="set-chime-enabled" checked style="accent-color:var(--accent);" />
               結束時播放溫柔風鈴提示
             </label>
+            <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="checkbox" id="set-autosave-enabled" checked style="accent-color:var(--success);" />
+              💾 自動儲存專注紀錄（中斷、重整或提前重置滿 10 秒自動入帳）
+            </label>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end;">
             <button class="btn btn-sm btn-primary" id="btn-apply-timer-settings">套用設定</button>
           </div>
         </div>
@@ -1081,7 +1219,10 @@
         <section class="glass panel-card">
           <div class="panel-header">
             <div class="panel-title">🎯 今日專注目標與歷程</div>
-            <button class="btn btn-sm" id="btn-edit-goal">修改目標</button>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span style="font-size:0.74rem; color:#a7f3d0;" id="autosave-status-badge" title="背景自動暫存與斷點恢復已啟用">💾 自動儲存中</span>
+              <button class="btn btn-sm" id="btn-edit-goal">修改目標</button>
+            </div>
           </div>
 
           <div class="goal-summary">
@@ -1173,6 +1314,48 @@
       <button class="btn btn-sm" id="btn-toggle-playlist">📜 清單 (<span id="playlist-count">0</span>)</button>
     </div>
   </footer>
+
+  <!-- 分心停車場：快速捕捉念頭小輸入框 -->
+  <div class="parking-quick-backdrop" id="parking-quick-modal">
+    <div class="glass parking-quick-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong style="font-size:0.96rem; color:#fde68a;">🅿️ 分心停車場</strong>
+        <span style="font-size:0.75rem; color:var(--text-muted);" id="parking-timer-hint">計時持續進行中</span>
+      </div>
+      <input type="text" class="input-box" id="parking-quick-input" placeholder="把腦中突然冒出的念頭停在這裡，按 Enter 儲存..." maxlength="120" />
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.75rem; color:var(--text-muted);">
+        <span>Enter 儲存並立即回到專注 · Esc 取消</span>
+        <button type="button" class="btn btn-xs" id="btn-parking-cancel">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 專注結束小結彈窗 (含分心停車場念頭整理) -->
+  <div class="modal-backdrop" id="summary-modal">
+    <div class="glass modal-card" style="max-width:540px;">
+      <div class="panel-header">
+        <div class="panel-title">🎉 專注結束小結</div>
+        <button class="btn btn-sm" id="btn-close-summary">✕</button>
+      </div>
+
+      <div style="background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.3); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:6px;">
+        <div style="font-size:1.05rem; font-weight:600;" id="summary-headline">本次專注完成！</div>
+        <div style="font-size:0.86rem; color:var(--text-muted);" id="summary-detail">已自動儲存至今日專注歷程</div>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong style="font-size:0.92rem; color:#fde68a;">🅿️ 分心停車場累積念頭</strong>
+          <span style="font-size:0.78rem; color:var(--text-muted);" id="summary-parking-count"></span>
+        </div>
+        <div class="scroll-list" id="summary-parking-list" style="max-height:230px;"></div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn btn-primary" id="btn-summary-ok">完成整理</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 彈窗：動態背景選擇與自行增加 -->
   <div class="modal-backdrop" id="bg-modal">
@@ -1268,6 +1451,8 @@
       history: [],
       todos: [],
       activeTodoId: null,
+      parkedThoughts: [],
+      pendingSession: null, // 用於自動儲存斷點
       currentBgId: 'rain',
       customBgs: [],
       customQuotes: [],
@@ -1279,9 +1464,10 @@
         cdH: 0,
         cdM: 45,
         cdS: 0,
-        chimeEnabled: true
+        chimeEnabled: true,
+        autoSaveEnabled: true
       },
-      bgmMode: 'loop-all', // 'loop-all' | 'loop-one' | 'shuffle'
+      bgmMode: 'loop-all',
       bgmVolume: 0.7
     };
 
@@ -1352,46 +1538,68 @@
       put(store, item) {
         return new Promise((resolve) => {
           if (!IDB.db) return resolve(false);
-          const tx = IDB.db.transaction(store, 'readwrite');
-          tx.objectStore(store).put(item);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
+          try {
+            const tx = IDB.db.transaction(store, 'readwrite');
+            tx.objectStore(store).put(item);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch {
+            resolve(false);
+          }
         });
       },
       getAll(store) {
         return new Promise((resolve) => {
           if (!IDB.db) return resolve([]);
-          const tx = IDB.db.transaction(store, 'readonly');
-          const req = tx.objectStore(store).getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => resolve([]);
+          try {
+            const tx = IDB.db.transaction(store, 'readonly');
+            const req = tx.objectStore(store).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
         });
       },
       get(store, id) {
         return new Promise((resolve) => {
           if (!IDB.db) return resolve(null);
-          const tx = IDB.db.transaction(store, 'readonly');
-          const req = tx.objectStore(store).get(id);
-          req.onsuccess = () => resolve(req.result || null);
-          req.onerror = () => resolve(null);
+          try {
+            const tx = IDB.db.transaction(store, 'readonly');
+            const req = tx.objectStore(store).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          } catch {
+            resolve(null);
+          }
         });
       },
       delete(store, id) {
         return new Promise((resolve) => {
           if (!IDB.db) return resolve(false);
-          const tx = IDB.db.transaction(store, 'readwrite');
-          tx.objectStore(store).delete(id);
-          tx.oncomplete = () => resolve(true);
-          req.onerror = () => resolve(false);
+          try {
+            const tx = IDB.db.transaction(store, 'readwrite');
+            tx.objectStore(store).delete(id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);
+          } catch {
+            resolve(false);
+          }
         });
       },
       clear(store) {
         return new Promise((resolve) => {
           if (!IDB.db) return resolve(false);
-          const tx = IDB.db.transaction(store, 'readwrite');
-          tx.objectStore(store).clear();
-          tx.oncomplete = () => resolve(true);
-          req.onerror = () => resolve(false);
+          try {
+            const tx = IDB.db.transaction(store, 'readwrite');
+            tx.objectStore(store).clear();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);
+          } catch {
+            resolve(false);
+          }
         });
       }
     };
@@ -1475,7 +1683,6 @@
           }
         }
 
-        // Canvas 模式
         this.imgEl.style.display = 'none';
         this.videoEl.style.display = 'none';
         this.videoEl.src = '';
@@ -1555,7 +1762,6 @@
             });
           }
         } else if (eff === 'sunset') {
-          // 暮雲光斑
           for (let i = 0; i < 8; i++) {
             this.particles.push({
               x: Math.random() * w,
@@ -1578,7 +1784,6 @@
         const h = this.canvas.height;
         this.time += 0.016;
 
-        // 漸層底色
         const grad = ctx.createLinearGradient(0, 0, 0, h);
         grad.addColorStop(0, this.activeConfig.c1 || '#0f172a');
         grad.addColorStop(1, this.activeConfig.c2 || '#1e293b');
@@ -1617,7 +1822,6 @@
             if (rp.alpha <= 0) this.ripples.splice(i, 1);
           }
         } else if (eff === 'spring') {
-          // 柔光微風線
           ctx.strokeStyle = 'rgba(255,255,255,0.04)';
           ctx.lineWidth = 2;
           for (let i = 0; i < 3; i++) {
@@ -1649,7 +1853,6 @@
             }
           }
         } else if (eff === 'sunset') {
-          // 太陽餘暉光暈
           const sunX = w * 0.5;
           const sunY = h * 0.62;
           const sunGrad = ctx.createRadialGradient(sunX, sunY, 15, sunX, sunY, Math.max(w, h) * 0.45);
@@ -1668,7 +1871,6 @@
             if (p.x - p.rx > w) p.x = -p.rx;
           }
         } else if (eff === 'waves') {
-          // 月光倒影
           const moonGrad = ctx.createRadialGradient(w * 0.75, h * 0.22, 8, w * 0.75, h * 0.22, 160);
           moonGrad.addColorStop(0, 'rgba(224, 242, 254, 0.75)');
           moonGrad.addColorStop(0.25, 'rgba(125, 211, 252, 0.18)');
@@ -1768,7 +1970,7 @@
     ============================================================ */
     const BgmPlayer = {
       audio: document.getElementById('bgm-audio'),
-      tracks: [], // { id, name, url }
+      tracks: [],
       currentIndex: -1,
 
       async init() {
@@ -1776,7 +1978,6 @@
         document.getElementById('bgm-volume').value = appState.bgmVolume;
         this.updateModeBtn();
 
-        // 從 IndexedDB 載入歷史匯入的音檔
         const stored = await IDB.getAll('audioTracks');
         for (const item of stored) {
           if (item.blob) {
@@ -1802,7 +2003,6 @@
           fileInput.value = '';
         };
 
-        // 拖曳匯入音檔
         const dock = document.getElementById('bgm-dock');
         dock.addEventListener('dragover', (e) => {
           e.preventDefault();
@@ -1838,22 +2038,23 @@
         this.audio.addEventListener('play', () => this.updatePlayUI(true));
         this.audio.addEventListener('pause', () => this.updatePlayUI(false));
 
-        // 播放清單開關
         const pop = document.getElementById('playlist-popover');
         document.getElementById('btn-toggle-playlist').onclick = () => pop.classList.toggle('open');
         document.getElementById('btn-close-playlist').onclick = () => pop.classList.remove('open');
         document.getElementById('btn-clear-playlist').onclick = async () => {
+          if (this.tracks.length === 0) return;
           this.audio.pause();
-          this.audio.src = '';
+          this.audio.removeAttribute('src');
+          this.audio.load();
           this.tracks.forEach(t => URL.revokeObjectURL(t.url));
           this.tracks = [];
           this.currentIndex = -1;
-          await IDB.clear('audioTracks');
           document.getElementById('bgm-current-name').textContent = '尚未選擇 BGM（可拖曳音檔至此）';
           document.getElementById('bgm-time-label').textContent = '00:00 / 00:00';
           document.getElementById('bgm-seek').value = 0;
           this.updatePlayUI(false);
           this.renderPlaylist();
+          await IDB.clear('audioTracks');
           showToast('已清空播放清單');
         };
       },
@@ -1994,27 +2195,42 @@
             <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;">
               ${i === this.currentIndex ? '▶ ' : ''}${escapeHtml(tr.name)}
             </span>
-            <button class="btn btn-sm" style="padding:2px 7px;" title="移除">✕</button>
+            <button type="button" class="btn btn-sm del-track-btn" style="padding:2px 7px;" title="移除">✕</button>
           `;
           row.onclick = (e) => {
-            if (e.target.tagName === 'BUTTON') return;
+            if (e.target.closest('.del-track-btn')) return;
             this.selectTrack(i, true);
           };
-          row.querySelector('button').onclick = async (e) => {
+          row.querySelector('.del-track-btn').onclick = async (e) => {
             e.stopPropagation();
-            URL.revokeObjectURL(tr.url);
-            await IDB.delete('audioTracks', tr.id);
+            const removed = this.tracks[i];
+            const wasPlaying = !this.audio.paused;
+
+            URL.revokeObjectURL(removed.url);
             this.tracks.splice(i, 1);
+
             if (i === this.currentIndex) {
               this.audio.pause();
-              this.audio.src = '';
+              this.audio.removeAttribute('src');
+              this.audio.load();
               this.currentIndex = -1;
-              if (this.tracks.length > 0) this.selectTrack(0, false);
-              else document.getElementById('bgm-current-name').textContent = '尚未選擇 BGM';
+              if (this.tracks.length > 0) {
+                const nextIdx = Math.min(i, this.tracks.length - 1);
+                this.selectTrack(nextIdx, wasPlaying);
+              } else {
+                document.getElementById('bgm-current-name').textContent = '尚未選擇 BGM（可拖曳音檔至此）';
+                document.getElementById('bgm-time-label').textContent = '00:00 / 00:00';
+                document.getElementById('bgm-seek').value = 0;
+                this.updatePlayUI(false);
+              }
             } else if (i < this.currentIndex) {
               this.currentIndex--;
             }
+
+            // 立即更新清單畫面並給予反饋
             this.renderPlaylist();
+            showToast(`已從清單移除「${removed.name}」`);
+            await IDB.delete('audioTracks', removed.id);
           };
           box.appendChild(row);
         });
@@ -2022,23 +2238,197 @@
     };
 
     /* ============================================================
-       3. 三合一計時器 (番茄鐘 / 倒數 / 碼錶) + 動態進度條 + 鈴聲
+       3. 分心停車場 (快速鍵 P / 按鈕捕捉 + 休息與結束小結整理)
+    ============================================================ */
+    const ParkingLot = {
+      quickModal: document.getElementById('parking-quick-modal'),
+      quickInput: document.getElementById('parking-quick-input'),
+
+      init() {
+        document.getElementById('btn-open-parking').onclick = () => this.openQuickCapture();
+        document.getElementById('btn-parking-cancel').onclick = () => this.closeQuickCapture();
+
+        this.quickModal.addEventListener('click', (e) => {
+          if (e.target === this.quickModal) this.closeQuickCapture();
+        });
+
+        this.quickInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const txt = this.quickInput.value.trim();
+            if (txt) {
+              this.addThought(txt);
+              showToast('🅿️ 念頭已停放，請安心繼續專注！');
+            }
+            this.closeQuickCapture();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            this.closeQuickCapture();
+          }
+        });
+
+        // 全域快速鍵 P（計時中按 P 立即開啟小輸入框，計時不暫停）
+        window.addEventListener('keydown', (e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.key !== 'p' && e.key !== 'P') return;
+
+          const activeTag = document.activeElement ? document.activeElement.tagName : '';
+          if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+
+          const anyBackdropOpen = document.querySelector('.modal-backdrop.open');
+          if (anyBackdropOpen || this.quickModal.classList.contains('open')) return;
+
+          if (TimerEngine.running) {
+            e.preventDefault();
+            this.openQuickCapture();
+          }
+        });
+
+        this.renderAll();
+      },
+
+      openQuickCapture() {
+        const hint = document.getElementById('parking-timer-hint');
+        hint.textContent = TimerEngine.running ? '⏱️ 計時持續進行中，不會暫停' : '先記下念頭，專注後再整理';
+        this.quickInput.value = '';
+        this.quickModal.classList.add('open');
+        requestAnimationFrame(() => this.quickInput.focus());
+      },
+
+      closeQuickCapture() {
+        this.quickInput.blur();
+        this.quickModal.classList.remove('open');
+      },
+
+      addThought(text) {
+        const now = new Date();
+        const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        appState.parkedThoughts.push({
+          id: 'pk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          text,
+          time
+        });
+        saveState();
+        this.renderAll();
+      },
+
+      resolveThought(id, action) {
+        const idx = appState.parkedThoughts.findIndex(t => t.id === id);
+        if (idx === -1) return;
+        const item = appState.parkedThoughts[idx];
+        appState.parkedThoughts.splice(idx, 1);
+
+        if (action === 'todo') {
+          const newTodo = { id: 'td_' + Date.now(), text: item.text, done: false };
+          appState.todos.unshift(newTodo);
+          if (!appState.activeTodoId) appState.activeTodoId = newTodo.id;
+          TodoManager.render();
+          showToast(`📋 已將「${item.text}」轉為待辦事項`);
+        } else if (action === 'done') {
+          showToast('✓ 已標記為處理完成');
+        } else {
+          showToast('🗑️ 已捨棄該念頭');
+        }
+
+        saveState();
+        this.renderAll();
+      },
+
+      renderThoughtList(containerEl) {
+        containerEl.innerHTML = '';
+        if (appState.parkedThoughts.length === 0) {
+          containerEl.innerHTML = '<div class="empty-hint">目前沒有停放的念頭 ✨</div>';
+          return;
+        }
+        appState.parkedThoughts.forEach(item => {
+          const row = document.createElement('div');
+          row.className = 'parking-item';
+          row.innerHTML = `
+            <div class="parking-item-text">
+              <span style="font-size:0.74rem; color:var(--text-muted); margin-right:6px;">${item.time}</span>
+              <span>${escapeHtml(item.text)}</span>
+            </div>
+            <div class="parking-item-actions">
+              <button type="button" class="btn btn-xs btn-primary" data-act="todo">📋 轉成待辦</button>
+              <button type="button" class="btn btn-xs" data-act="done" style="border-color:rgba(52,211,153,0.45); color:#a7f3d0;">✓ 已處理</button>
+              <button type="button" class="btn btn-xs" data-act="discard" style="border-color:rgba(251,113,133,0.45); color:#fecdd3;">🗑️ 捨棄</button>
+            </div>
+          `;
+          row.querySelector('[data-act="todo"]').onclick = () => this.resolveThought(item.id, 'todo');
+          row.querySelector('[data-act="done"]').onclick = () => this.resolveThought(item.id, 'done');
+          row.querySelector('[data-act="discard"]').onclick = () => this.resolveThought(item.id, 'discard');
+          containerEl.appendChild(row);
+        });
+      },
+
+      renderAll() {
+        const count = appState.parkedThoughts.length;
+        document.getElementById('parking-count-badge').textContent = count;
+
+        // 休息時在計時器卡片內顯示待整理清單
+        const breakBox = document.getElementById('break-parking-box');
+        const isBreakPhase = TimerEngine.mode === 'pomodoro' && TimerEngine.pomoPhase !== 'focus';
+        if (isBreakPhase && count > 0) {
+          breakBox.classList.add('show');
+          document.getElementById('break-parking-count').textContent = `剩餘 ${count} 筆`;
+          this.renderThoughtList(document.getElementById('break-parking-list'));
+        } else {
+          breakBox.classList.remove('show');
+        }
+
+        // 若結束小結彈窗開著，也同步更新
+        if (document.getElementById('summary-modal').classList.contains('open')) {
+          document.getElementById('summary-parking-count').textContent = `${count} 筆待整理`;
+          this.renderThoughtList(document.getElementById('summary-parking-list'));
+        }
+      }
+    };
+
+    const SummaryModal = {
+      init() {
+        const close = () => document.getElementById('summary-modal').classList.remove('open');
+        document.getElementById('btn-close-summary').onclick = close;
+        document.getElementById('btn-summary-ok').onclick = close;
+      },
+      open(modeName, sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        const durText = m > 0 ? (s > 0 ? `${m} 分 ${s} 秒` : `${m} 分鐘`) : `${s} 秒`;
+        const activeTodo = appState.todos.find(t => t.id === appState.activeTodoId);
+
+        document.getElementById('summary-headline').textContent = `${modeName}結束 · 共專注 ${durText}`;
+        document.getElementById('summary-detail').textContent =
+          `✅ 已自動儲存至專注歷程` + (activeTodo ? `｜任務：${activeTodo.text}` : '');
+
+        document.getElementById('summary-modal').classList.add('open');
+        ParkingLot.renderAll();
+      }
+    };
+
+    /* ============================================================
+       4. 三合一計時器 (番茄鐘 / 倒數 / 碼錶) + 自動儲存斷點 + 鈴聲
     ============================================================ */
     const TimerEngine = {
-      mode: 'pomodoro', // 'pomodoro' | 'countdown' | 'stopwatch'
-      pomoPhase: 'focus', // 'focus' | 'shortBreak' | 'longBreak'
+      mode: 'pomodoro',
+      pomoPhase: 'focus',
       running: false,
       totalSec: 25 * 60,
       remainSec: 25 * 60,
       elapsedSec: 0,
       lastTickTime: 0,
+      lastCheckpointTime: 0,
       rafId: null,
-      ringCircumference: 2 * Math.PI * 98, // ~615.75
+      ringCircumference: 2 * Math.PI * 98,
 
       init() {
         this.loadSettingsToInputs();
         this.setupMode('pomodoro');
         this.bindEvents();
+
+        // 關閉/重整分頁前自動儲存累積的專注時間
+        const handleUnload = () => this.autoCommitIfNeeded(true);
+        window.addEventListener('beforeunload', handleUnload);
+        window.addEventListener('pagehide', handleUnload);
       },
 
       loadSettingsToInputs() {
@@ -2050,21 +2440,86 @@
         document.getElementById('set-cd-m').value = s.cdM;
         document.getElementById('set-cd-s').value = s.cdS;
         document.getElementById('set-chime-enabled').checked = s.chimeEnabled;
+        document.getElementById('set-autosave-enabled').checked = s.autoSaveEnabled;
+        this.updateAutoSaveBadge();
+      },
+
+      updateAutoSaveBadge() {
+        const badge = document.getElementById('autosave-status-badge');
+        badge.style.display = appState.timerSettings.autoSaveEnabled ? 'inline' : 'none';
+      },
+
+      isFocusTrackingActive() {
+        if (this.mode === 'pomodoro') return this.pomoPhase === 'focus';
+        return true; // countdown & stopwatch 皆視為專注計時
+      },
+
+      getAccumulatedFocusSec() {
+        if (!this.isFocusTrackingActive()) return 0;
+        if (this.mode === 'stopwatch') return Math.floor(this.elapsedSec);
+        return Math.floor(Math.max(0, this.totalSec - this.remainSec));
+      },
+
+      updatePendingSnapshot() {
+        if (!appState.timerSettings.autoSaveEnabled) return;
+        const sec = this.getAccumulatedFocusSec();
+        if (sec < 10) return;
+        const modeMap = { pomodoro: '番茄鐘', countdown: '倒數計時', stopwatch: '碼錶' };
+        const activeTodo = appState.todos.find(t => t.id === appState.activeTodoId);
+        appState.pendingSession = {
+          mode: modeMap[this.mode],
+          sec,
+          task: activeTodo ? activeTodo.text : '',
+          updatedAt: Date.now()
+        };
+        saveState();
+      },
+
+      clearPendingSnapshot() {
+        if (appState.pendingSession) {
+          appState.pendingSession = null;
+          saveState();
+        }
+      },
+
+      autoCommitIfNeeded(silent = false) {
+        if (!appState.timerSettings.autoSaveEnabled) return false;
+        const sec = this.getAccumulatedFocusSec();
+        if (sec < 10) {
+          this.clearPendingSnapshot();
+          return false;
+        }
+        const modeMap = { pomodoro: '番茄鐘', countdown: '倒數計時', stopwatch: '碼錶' };
+        FocusTracker.addLog(modeMap[this.mode], sec, true);
+        this.clearPendingSnapshot();
+        if (!silent) {
+          const m = Math.floor(sec / 60);
+          const s = sec % 60;
+          const txt = m > 0 ? `${m}分${s}秒` : `${s}秒`;
+          showToast(`💾 已自動儲存本次專注紀錄（${txt}）`);
+        }
+        return true;
       },
 
       bindEvents() {
         document.querySelectorAll('.mode-tab[data-mode]').forEach(btn => {
           btn.onclick = () => {
+            if (btn.dataset.mode === this.mode) return;
             if (this.running) {
               if (!confirm('計時正在進行中，確定要切換模式嗎？')) return;
-              this.pause();
             }
+            this.autoCommitIfNeeded(false);
+            this.pause();
             this.setupMode(btn.dataset.mode);
           };
         });
 
         document.querySelectorAll('.phase-pill[data-phase]').forEach(btn => {
           btn.onclick = () => {
+            if (btn.dataset.phase === this.pomoPhase) return;
+            if (this.pomoPhase === 'focus') {
+              this.autoCommitIfNeeded(false);
+            }
             if (this.running) this.pause();
             this.pomoPhase = btn.dataset.phase;
             this.setupMode('pomodoro');
@@ -2077,6 +2532,7 @@
         };
 
         document.getElementById('btn-timer-reset').onclick = () => {
+          this.autoCommitIfNeeded(false);
           this.pause();
           this.setupMode(this.mode);
         };
@@ -2088,8 +2544,10 @@
           }
           const recorded = Math.floor(this.elapsedSec);
           this.pause();
-          FocusTracker.addLog('碼錶', recorded);
+          this.clearPendingSnapshot();
+          FocusTracker.addLog('碼錶', recorded, false);
           this.setupMode('stopwatch');
+          SummaryModal.open('碼錶', recorded);
         };
 
         document.getElementById('btn-timer-settings').onclick = () => {
@@ -2105,7 +2563,9 @@
           s.cdM = clampInt(document.getElementById('set-cd-m').value, 0, 59, 45);
           s.cdS = clampInt(document.getElementById('set-cd-s').value, 0, 59, 0);
           s.chimeEnabled = document.getElementById('set-chime-enabled').checked;
+          s.autoSaveEnabled = document.getElementById('set-autosave-enabled').checked;
           saveState();
+          this.updateAutoSaveBadge();
           if (!this.running) this.setupMode(this.mode);
           document.getElementById('timer-settings-panel').classList.remove('open');
           showToast('計時設定已更新');
@@ -2115,6 +2575,7 @@
       setupMode(mode) {
         this.mode = mode;
         this.running = false;
+        this.clearPendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 開始';
 
         document.querySelectorAll('.mode-tab[data-mode]').forEach(el => {
@@ -2168,13 +2629,16 @@
         }
 
         this.renderDisplay();
+        if (typeof ParkingLot !== 'undefined') ParkingLot.renderAll();
       },
 
       start() {
         if (this.running) return;
         this.running = true;
         this.lastTickTime = performance.now();
+        this.lastCheckpointTime = this.lastTickTime;
         document.getElementById('btn-timer-start').textContent = '⏸ 暫停';
+
         const step = (now) => {
           if (!this.running) return;
           const dt = (now - this.lastTickTime) / 1000;
@@ -2191,6 +2655,13 @@
               return;
             }
           }
+
+          // 每 10 秒寫入一次斷點快照（自動儲存保護）
+          if (now - this.lastCheckpointTime >= 10000) {
+            this.lastCheckpointTime = now;
+            this.updatePendingSnapshot();
+          }
+
           this.renderDisplay();
           this.rafId = requestAnimationFrame(step);
         };
@@ -2200,30 +2671,35 @@
       pause() {
         this.running = false;
         if (this.rafId) cancelAnimationFrame(this.rafId);
+        this.updatePendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 繼續';
         document.title = '靜心專注 · Focus Sanctuary';
       },
 
       onComplete() {
         this.running = false;
+        this.clearPendingSnapshot();
         document.getElementById('btn-timer-start').textContent = '▶ 開始';
         document.title = '靜心專注 · Focus Sanctuary';
         if (appState.timerSettings.chimeEnabled) this.playChime();
 
         if (this.mode === 'pomodoro') {
           if (this.pomoPhase === 'focus') {
-            FocusTracker.addLog('番茄鐘', this.totalSec);
-            showToast('🍅 專注結束！已自動記錄本次專注時間');
+            const doneSec = this.totalSec;
+            FocusTracker.addLog('番茄鐘', doneSec, false);
             this.pomoPhase = 'shortBreak';
+            this.setupMode('pomodoro');
+            SummaryModal.open('番茄鐘', doneSec);
           } else {
             showToast('☕ 休息結束，準備開始下一輪專注吧！');
             this.pomoPhase = 'focus';
+            this.setupMode('pomodoro');
           }
-          this.setupMode('pomodoro');
         } else if (this.mode === 'countdown') {
-          FocusTracker.addLog('倒數計時', this.totalSec);
-          showToast('⏳ 倒數完成！已記錄本次專注時間');
+          const doneSec = this.totalSec;
+          FocusTracker.addLog('倒數計時', doneSec, false);
           this.setupMode('countdown');
+          SummaryModal.open('倒數計時', doneSec);
         }
       },
 
@@ -2260,7 +2736,7 @@
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           const ctx = new AudioCtx();
-          const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+          const notes = [523.25, 659.25, 783.99, 1046.5];
           notes.forEach((freq, i) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -2296,10 +2772,24 @@
     }
 
     /* ============================================================
-       4. 今日專注目標與專注歷程記錄
+       5. 今日專注目標與專注歷程記錄 (含斷點恢復)
     ============================================================ */
     const FocusTracker = {
       init() {
+        // 檢查是否有異常關閉留下的未儲存專注紀錄
+        if (appState.pendingSession && appState.pendingSession.sec >= 10) {
+          const p = appState.pendingSession;
+          this.addLog(p.mode, p.sec, true, p.task);
+          appState.pendingSession = null;
+          saveState();
+          const m = Math.floor(p.sec / 60);
+          const s = p.sec % 60;
+          showToast(`💾 已自動恢復並儲存上次專注（${m > 0 ? m + '分' : ''}${s}秒）`);
+        } else {
+          appState.pendingSession = null;
+          saveState();
+        }
+
         document.getElementById('btn-edit-goal').onclick = () => {
           const val = prompt('請設定今日專注目標（分鐘）：', appState.dailyGoalMin);
           if (val === null) return;
@@ -2322,17 +2812,18 @@
         this.render();
       },
 
-      addLog(modeName, durationSec) {
+      addLog(modeName, durationSec, isAutoSave = false, overrideTask = null) {
         const activeTodo = appState.todos.find(t => t.id === appState.activeTodoId);
         const now = new Date();
         const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         appState.history.unshift({
-          id: 'log_' + Date.now(),
+          id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
           date: todayDateStr(0),
           time: timeStr,
           mode: modeName,
+          autoSaved: isAutoSave,
           sec: Math.round(durationSec),
-          task: activeTodo ? activeTodo.text : ''
+          task: overrideTask !== null ? overrideTask : (activeTodo ? activeTodo.text : '')
         });
         saveState();
         this.render();
@@ -2353,7 +2844,6 @@
         document.getElementById('goal-percent-text').textContent = `${pct}%`;
         document.getElementById('goal-bar-fill').style.width = `${pct}%`;
 
-        // 7 日迷你圖
         const chartEl = document.getElementById('week-chart');
         chartEl.innerHTML = '';
         const days = [];
@@ -2377,7 +2867,6 @@
           chartEl.appendChild(col);
         });
 
-        // 歷程清單
         const listEl = document.getElementById('history-list');
         if (appState.history.length === 0) {
           listEl.innerHTML = '<div class="empty-hint">尚無專注紀錄，完成計時後將自動記錄於此 ✨</div>';
@@ -2394,11 +2883,12 @@
             <div class="history-left">
               <div>
                 <span class="history-tag">${escapeHtml(log.mode)}</span>
+                ${log.autoSaved ? '<span class="history-tag autosave">自動儲存</span>' : ''}
                 <strong>${durText}</strong>
               </div>
               <div class="history-meta">${log.date} ${log.time}${log.task ? ' · ' + escapeHtml(log.task) : ''}</div>
             </div>
-            <button class="btn btn-sm" style="padding:3px 7px;" title="刪除此紀錄">✕</button>
+            <button type="button" class="btn btn-sm" style="padding:3px 7px;" title="刪除此紀錄">✕</button>
           `;
           row.querySelector('button').onclick = () => {
             appState.history = appState.history.filter(x => x.id !== log.id);
@@ -2411,7 +2901,7 @@
     };
 
     /* ============================================================
-       5. 待辦事項清單
+       6. 待辦事項清單
     ============================================================ */
     const TodoManager = {
       init() {
@@ -2451,8 +2941,8 @@
           row.innerHTML = `
             <input type="checkbox" class="todo-check" ${todo.done ? 'checked' : ''} />
             <span class="todo-text" title="點擊設為當前專注任務">${escapeHtml(todo.text)}</span>
-            <button class="btn btn-sm focus-btn ${isFocused ? 'active' : ''}" title="設為當前專注任務">🎯</button>
-            <button class="btn btn-sm del-btn" title="刪除">✕</button>
+            <button type="button" class="btn btn-sm focus-btn ${isFocused ? 'active' : ''}" title="設為當前專注任務">🎯</button>
+            <button type="button" class="btn btn-sm del-btn" title="刪除">✕</button>
           `;
           row.querySelector('.todo-check').onchange = (e) => {
             todo.done = e.target.checked;
@@ -2478,7 +2968,7 @@
     };
 
     /* ============================================================
-       6. 專注激勵小語
+       7. 專注激勵小語
     ============================================================ */
     const DEFAULT_QUOTES = [
       '專注於當下的一呼一吸，每一步累積都是未來的光芒。',
@@ -2568,7 +3058,7 @@
           row.className = 'history-item';
           row.innerHTML = `
             <span style="flex:1;">★ ${escapeHtml(q)}</span>
-            <button class="btn btn-sm" style="padding:2px 7px;">✕</button>
+            <button type="button" class="btn btn-sm" style="padding:2px 7px;">✕</button>
           `;
           row.querySelector('button').onclick = () => {
             appState.customQuotes.splice(idx, 1);
@@ -2588,7 +3078,7 @@
     };
 
     /* ============================================================
-       7. 背景管理彈窗與沉浸模式
+       8. 背景管理彈窗與沉浸模式 (含即時刪除反饋)
     ============================================================ */
     function renderBgGrid() {
       const grid = document.getElementById('bg-grid');
@@ -2608,16 +3098,26 @@
         `;
         if (bg.custom) {
           const del = document.createElement('button');
+          del.type = 'button';
           del.className = 'bg-delete-btn';
           del.textContent = '✕';
           del.title = '刪除自訂背景';
           del.onclick = async (e) => {
             e.stopPropagation();
+            const deletedName = bg.name;
             appState.customBgs = appState.customBgs.filter(b => b.id !== bg.id);
-            if (bg.type === 'media') await IDB.delete('bgMedia', bg.id);
             saveState();
-            if (appState.currentBgId === bg.id) BgEngine.applyBg('rain');
-            else renderBgGrid();
+
+            if (appState.currentBgId === bg.id) {
+              await BgEngine.applyBg('rain');
+            } else {
+              renderBgGrid();
+            }
+
+            showToast(`已刪除自訂背景「${deletedName}」`);
+            if (bg.type === 'media') {
+              await IDB.delete('bgMedia', bg.id);
+            }
           };
           card.appendChild(del);
         }
@@ -2680,14 +3180,12 @@
         showToast(`已新增自訂媒體背景「${name}」`);
       };
 
-      // 點擊彈窗外圍關閉
       document.querySelectorAll('.modal-backdrop').forEach(bd => {
         bd.addEventListener('click', (e) => {
           if (e.target === bd) bd.classList.remove('open');
         });
       });
 
-      // 沉浸模式
       const zenBtn = document.getElementById('btn-zen-mode');
       zenBtn.onclick = () => {
         const isZen = document.body.classList.toggle('zen-mode');
@@ -2711,12 +3209,15 @@
       await IDB.init();
       BgEngine.init();
       await BgmPlayer.init();
-      TimerEngine.init();
       FocusTracker.init();
+      TimerEngine.init();
       TodoManager.init();
+      ParkingLot.init();
+      SummaryModal.init();
       QuoteManager.init();
       initModalsAndZen();
     })();
   </script>
 </body>
 </html>
+```
