@@ -1182,7 +1182,7 @@
           <div style="display:flex; flex-direction:column; gap:8px;">
             <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="set-chime-enabled" checked style="accent-color:var(--accent);" />
-              播放溫柔風鈴提示音（前景或通知授權失敗時自動使用）
+              時間到播放溫柔風鈴提示音（前景與背景皆可提醒）
             </label>
             <label style="font-size:0.8rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="set-autosave-enabled" checked style="accent-color:var(--success);" />
@@ -2390,7 +2390,7 @@
     };
 
     /* ============================================================
-       4. 三合一計時器 (番茄鐘 / 倒數 / 碼錶) + 系統通知 + 背景計時心跳
+       4. 三合一計時器 + 系統通知 + 預先解鎖 AudioContext + 背景心跳
     ============================================================ */
     const TimerEngine = {
       mode: 'pomodoro',
@@ -2403,6 +2403,8 @@
       lastCheckpointTime: 0,
       rafId: null,
       bgIntervalId: null,
+      audioCtx: null,
+      _audioUnlocked: false,
       ringCircumference: 2 * Math.PI * 98,
 
       init() {
@@ -2414,6 +2416,28 @@
         const handleUnload = () => this.autoCommitIfNeeded(true);
         window.addEventListener('beforeunload', handleUnload);
         window.addEventListener('pagehide', handleUnload);
+      },
+
+      // 在使用者點擊按鈕時解鎖共用的 AudioContext，確保在背景分頁（包含 GitHub Pages HTTPS）也能響起風鈴聲
+      unlockAudio() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!this.audioCtx) {
+            this.audioCtx = new AudioCtx();
+          }
+          if (this.audioCtx.state === 'suspended') {
+            this.audioCtx.resume().catch(() => {});
+          }
+          if (!this._audioUnlocked) {
+            const buf = this.audioCtx.createBuffer(1, 1, 22050);
+            const src = this.audioCtx.createBufferSource();
+            src.buffer = buf;
+            src.connect(this.audioCtx.destination);
+            src.start(0);
+            this._audioUnlocked = true;
+          }
+        } catch (e) {}
       },
 
       loadSettingsToInputs() {
@@ -2444,11 +2468,11 @@
         }
         const perm = Notification.permission;
         if (perm === 'granted') {
-          textEl.textContent = '🔔 系統通知：已授權（背景計時結束時發送通知）';
+          textEl.textContent = '🔔 系統通知：已授權（背景結束時將發送通知與風鈴）';
           textEl.style.color = '#a7f3d0';
           reqBtn.style.display = 'none';
         } else if (perm === 'denied') {
-          textEl.textContent = '🔕 系統通知：未授權／已封鎖（將改用風鈴提示音）';
+          textEl.textContent = '🔕 系統通知：未授權／已封鎖（將使用風鈴提示音）';
           textEl.style.color = '#fecdd3';
           reqBtn.style.display = 'none';
         } else {
@@ -2458,7 +2482,6 @@
         }
       },
 
-      // 第一次按開始時請求通知授權
       requestNotificationPermission(forceManual = false) {
         if (!('Notification' in window)) return;
         if (!forceManual && appState.notificationAsked) return;
@@ -2469,7 +2492,6 @@
         if (Notification.permission === 'default') {
           try {
             const res = Notification.requestPermission((perm) => {
-              // 兼容舊版回呼寫法
               this.onPermissionResult(perm);
             });
             if (res && typeof res.then === 'function') {
@@ -2488,7 +2510,7 @@
         this._lastPermResult = perm;
         this.updateNotificationStatusUI();
         if (perm === 'granted') {
-          showToast('🔔 已授權系統通知，切換至背景時將為您發送提醒');
+          showToast('🔔 已授權系統通知，切換至背景時將發送通知與風鈴提醒');
         } else {
           showToast('🔕 系統通知未授權，時間到將改以風鈴提示音提醒');
         }
@@ -2519,15 +2541,10 @@
       notifyCompletion(title, body) {
         const isBackground = document.hidden || !document.hasFocus();
         if (isBackground) {
-          const sent = this.sendSystemNotification(title, body);
-          // 若在背景發送系統通知授權失敗，改用原本的風鈴提示音
-          if (!sent && appState.timerSettings.chimeEnabled) {
-            this.playChime();
-          }
-        } else {
-          if (appState.timerSettings.chimeEnabled) {
-            this.playChime();
-          }
+          this.sendSystemNotification(title, body);
+        }
+        if (appState.timerSettings.chimeEnabled) {
+          this.playChime();
         }
       },
 
@@ -2760,7 +2777,8 @@
 
       start() {
         if (this.running) return;
-        // 第一次按開始時請求系統通知授權
+        // 預先解鎖音效與請求通知授權（首次點擊開始）
+        this.unlockAudio();
         this.requestNotificationPermission(false);
 
         this.running = true;
@@ -2777,7 +2795,7 @@
         };
         this.rafId = requestAnimationFrame(rafLoop);
 
-        // 背景分頁時 rAF 會被瀏覽器暫停，因此加上背景定時心跳確保準時觸發通知
+        // 背景定時心跳確保切換分頁時準時結束並發聲/通知
         this.bgIntervalId = setInterval(() => this.tick(), 500);
       },
 
@@ -2849,23 +2867,33 @@
 
       playChime() {
         try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          const ctx = new AudioCtx();
-          const notes = [523.25, 659.25, 783.99, 1046.5];
-          notes.forEach((freq, i) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.value = freq;
-            const start = ctx.currentTime + i * 0.22;
-            gain.gain.setValueAtTime(0.001, start);
-            gain.gain.exponentialRampToValueAtTime(0.16, start + 0.04);
-            gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.5);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(start);
-            osc.stop(start + 1.6);
-          });
+          this.unlockAudio();
+          const ctx = this.audioCtx;
+          if (!ctx) return;
+
+          const scheduleNotes = () => {
+            const notes = [523.25, 659.25, 783.99, 1046.5];
+            notes.forEach((freq, i) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = 'sine';
+              osc.frequency.value = freq;
+              const start = ctx.currentTime + i * 0.22;
+              gain.gain.setValueAtTime(0.001, start);
+              gain.gain.exponentialRampToValueAtTime(0.16, start + 0.04);
+              gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.5);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(start);
+              osc.stop(start + 1.6);
+            });
+          };
+
+          if (ctx.state === 'suspended') {
+            ctx.resume().then(scheduleNotes).catch(() => {});
+          } else {
+            scheduleNotes();
+          }
         } catch (e) {}
       }
     };
